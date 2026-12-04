@@ -22,6 +22,8 @@ flowchart LR
 
 All transport adapters normalize requests into `internal/envelope` before passing through `internal/guard`, keeping policy, pinning, and idempotency logic decoupled from protocol wire details. See [docs/adr/](docs/adr/) for design rationale.
 
+See [docs/client-integration.md](docs/client-integration.md) for copy-paste MCP client snippets (Claude Desktop, Claude Code, Cursor, VS Code) and [docs/configuration.md](docs/configuration.md) for the full `redoubt.yaml` reference and CEL variables. Example configs live under [examples/](examples/). Audit JSONL can be reviewed with `mcp-redoubt audit --file .redoubt/audit.jsonl`.
+
 ## Core Controls
 
 | Threat Vector | Control in `mcp-redoubt` |
