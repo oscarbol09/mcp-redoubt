@@ -1,8 +1,10 @@
 package scanner
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -58,39 +60,84 @@ func ScanCatalog(tools []envelope.ToolDef, maxTools int) []Finding {
 	return findings
 }
 
-// ScanTool checks a single tool's description and raw JSON schema for poisoning indicators.
+// ScanTool checks a single tool's name, description and JSON schema for
+// poisoning indicators.
+//
+// The schema is decoded first, and every string key and value in it is
+// scanned as decoded. A payload written as a JSON escape, such as a
+// zero-width space or a surrogate pair, reaches the model as the rune
+// itself, so it must be scanned as that rune. A schema that is not empty and
+// not valid JSON cannot be scanned, and is reported as a blocking finding.
 func ScanTool(tool envelope.ToolDef) []Finding {
-	var findings []Finding
-	fields := []struct {
-		label string
-		text  string
-	}{
-		{label: "description", text: tool.Description},
-		{label: "inputSchema", text: string(tool.InputSchema)},
-	}
+	findings := scanText(tool.Name, "name", tool.Name)
+	findings = append(findings, scanText(tool.Name, "description", tool.Description)...)
 
-	for _, f := range fields {
-		if r, found := findHiddenUnicode(f.text); found {
+	schema := strings.TrimSpace(string(tool.InputSchema))
+	if schema == "" {
+		return findings
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(schema), &decoded); err != nil {
+		return append(findings, Finding{
+			ToolName: tool.Name,
+			Severity: SeverityHigh,
+			RuleID:   "MCP-SCAN-SCHEMA",
+			Message:  "inputSchema is not valid JSON and cannot be scanned",
+		})
+	}
+	walkJSONStrings(decoded, func(text string) {
+		findings = append(findings, scanText(tool.Name, "inputSchema", text)...)
+	})
+	return findings
+}
+
+// scanText returns the findings for one piece of text of the named tool.
+func scanText(toolName, label, text string) []Finding {
+	var findings []Finding
+	if r, found := findHiddenUnicode(text); found {
+		findings = append(findings, Finding{
+			ToolName: toolName,
+			Severity: SeverityHigh,
+			RuleID:   "MCP-SCAN-UNICODE",
+			Message:  fmt.Sprintf("hidden or directional Unicode rune U+%04X in %s", r, label),
+		})
+	}
+	for _, re := range injectionPatterns {
+		if match := re.FindString(text); match != "" {
 			findings = append(findings, Finding{
-				ToolName: tool.Name,
+				ToolName: toolName,
 				Severity: SeverityHigh,
-				RuleID:   "MCP-SCAN-UNICODE",
-				Message:  fmt.Sprintf("hidden or directional Unicode rune U+%04X in %s", r, f.label),
+				RuleID:   "MCP-SCAN-INJECTION",
+				Message:  fmt.Sprintf("suspicious directive pattern %q in %s", strings.TrimSpace(match), label),
 			})
-		}
-		for _, re := range injectionPatterns {
-			if match := re.FindString(f.text); match != "" {
-				findings = append(findings, Finding{
-					ToolName: tool.Name,
-					Severity: SeverityHigh,
-					RuleID:   "MCP-SCAN-INJECTION",
-					Message:  fmt.Sprintf("suspicious directive pattern %q in %s", strings.TrimSpace(match), f.label),
-				})
-				break
-			}
+			break
 		}
 	}
 	return findings
+}
+
+// walkJSONStrings calls visit with every string key and string value of a
+// decoded JSON value. Object keys are visited in sorted order, so the
+// findings of a schema do not depend on map iteration.
+func walkJSONStrings(value any, visit func(string)) {
+	switch v := value.(type) {
+	case string:
+		visit(v)
+	case []any:
+		for _, item := range v {
+			walkJSONStrings(item, visit)
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			visit(key)
+			walkJSONStrings(v[key], visit)
+		}
+	}
 }
 
 // HasBlocking reports whether any finding is high severity.
