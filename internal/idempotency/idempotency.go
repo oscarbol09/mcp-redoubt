@@ -60,6 +60,10 @@ type Breaker struct {
 	store store.Store
 	opts  Options
 
+	// nowFn supplies the timestamps written to the store. It is the wall
+	// clock unless replaced through SetClock.
+	nowFn func() time.Time
+
 	mu       sync.Mutex
 	limiters map[string]*rate.Limiter
 }
@@ -78,8 +82,19 @@ func NewBreaker(st store.Store, opts Options) *Breaker {
 	return &Breaker{
 		store:    st,
 		opts:     opts,
+		nowFn:    time.Now().UTC,
 		limiters: make(map[string]*rate.Limiter),
 	}
+}
+
+// SetClock replaces the clock the Breaker stamps its records with, so that
+// Acquire and the Lease it hands out can be driven deterministically. A nil
+// clock restores the wall clock.
+func (b *Breaker) SetClock(now func() time.Time) {
+	if now == nil {
+		now = time.Now().UTC
+	}
+	b.nowFn = now
 }
 
 // AllowRate checks the per-session token bucket and returns ErrRateLimited when exhausted.
@@ -102,9 +117,9 @@ func (b *Breaker) AllowRate(sessionID string) error {
 	return nil
 }
 
-// Acquire reserves an idempotency slot using time.Now().UTC().
+// Acquire reserves an idempotency slot at the Breaker's current time.
 func (b *Breaker) Acquire(sessionID, toolName, argsHash string) (*Lease, *envelope.CallResult, error) {
-	return b.AcquireAt(sessionID, toolName, argsHash, time.Now().UTC())
+	return b.AcquireAt(sessionID, toolName, argsHash, b.nowFn())
 }
 
 // AcquireAt reserves an idempotency slot at an explicit timestamp for deterministic testing.
@@ -122,7 +137,7 @@ func (b *Breaker) AcquireAt(sessionID, toolName, argsHash string, now time.Time)
 			store: b.store,
 			key:   key,
 			ttl:   b.opts.TTL,
-			now:   func() time.Time { return time.Now().UTC() },
+			now:   b.nowFn,
 		}, nil, nil
 	}
 
