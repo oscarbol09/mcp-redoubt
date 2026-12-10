@@ -84,6 +84,23 @@ func TestDoctor_RejectsUnsafeInjectedEnvironment(t *testing.T) {
 	}
 }
 
+func TestDoctor_AllowsConfiguredBinaryUnavailableLocally(t *testing.T) {
+	t.Parallel()
+	missingBinary := filepath.Join(t.TempDir(), "not-installed-mcp-server")
+	configPath := filepath.Join(t.TempDir(), "redoubt.yaml")
+	config := "upstream:\n  command: " + missingBinary + "\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := app.Run(t.Context(), []string{"doctor", "--config", configPath}, &output); err != nil {
+		t.Fatalf("doctor rejected an unavailable configured binary: %v", err)
+	}
+	if !strings.Contains(output.String(), "doctor ok") {
+		t.Fatalf("unexpected doctor output: %q", output.String())
+	}
+}
+
 func mustCreateFile(t *testing.T, path string) *os.File {
 	t.Helper()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)

@@ -52,7 +52,7 @@ type Client interface {
 
 // ValidateCommand rejects empty commands, shell wrappers, and binaries outside an allowlist.
 func ValidateCommand(spec CommandSpec) error {
-	_, err := prepareCommand(spec)
+	_, err := prepareCommand(spec, true)
 	return err
 }
 
@@ -63,7 +63,7 @@ type SDKClient struct {
 
 // ConnectCommand validates spec, launches the subprocess without a shell, and connects over stdio.
 func ConnectCommand(ctx context.Context, spec CommandSpec, opts Options) (*SDKClient, error) {
-	binary, err := prepareCommand(spec)
+	binary, err := prepareCommand(spec, false)
 	if err != nil {
 		return nil, err
 	}

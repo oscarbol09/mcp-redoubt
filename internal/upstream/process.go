@@ -18,7 +18,7 @@ func commandBase(binary string) string {
 // A basename allowlist intentionally permits PATH lookup. Qualified entries
 // instead compare canonical executable paths and return that same resolved
 // binary for execution, avoiding a second PATH/symlink lookup after validation.
-func prepareCommand(spec CommandSpec) (string, error) {
+func prepareCommand(spec CommandSpec, allowUnresolved bool) (string, error) {
 	if strings.TrimSpace(spec.Binary) == "" || strings.ContainsRune(spec.Binary, 0) {
 		return "", fmt.Errorf("%w: empty or invalid binary", envelope.ErrInvalidCommand)
 	}
@@ -28,21 +28,24 @@ func prepareCommand(spec CommandSpec) (string, error) {
 	if err := validateInjectedEnvironment(spec.Env); err != nil {
 		return "", err
 	}
-	if len(spec.AllowedBinaries) == 0 {
-		return spec.Binary, nil
-	}
-	for _, entry := range spec.AllowedBinaries {
-		entry = strings.TrimSpace(entry)
-		if entry != "" && !strings.ContainsAny(entry, `/\`) && commandBase(entry) == commandBase(spec.Binary) {
-			return spec.Binary, nil
-		}
-	}
 	resolved, err := resolveExecutable(spec.Binary)
 	if err != nil {
+		if allowUnresolved {
+			return "", nil
+		}
 		return "", fmt.Errorf("%w: resolve binary: %v", envelope.ErrInvalidCommand, err)
 	}
 	if _, forbidden := forbiddenShellBinaries[commandBase(resolved)]; forbidden {
 		return "", fmt.Errorf("%w: resolved shell wrapper is not permitted", envelope.ErrInvalidCommand)
+	}
+	if len(spec.AllowedBinaries) == 0 {
+		return resolved, nil
+	}
+	for _, entry := range spec.AllowedBinaries {
+		entry = strings.TrimSpace(entry)
+		if entry != "" && !strings.ContainsAny(entry, `/\`) && commandBase(entry) == commandBase(spec.Binary) {
+			return resolved, nil
+		}
 	}
 	for _, entry := range spec.AllowedBinaries {
 		entry = strings.TrimSpace(entry)
